@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>Ultimate Survival PE Clone</title>
+
+<style>
+body { margin:0; overflow:hidden; }
+
+/* UI */
+#ui {
+  position:fixed;
+  top:10px;
+  left:10px;
+  color:white;
+  background:rgba(0,0,0,0.6);
+  padding:10px;
+  font-family:Arial;
+  font-size:14px;
+}
+
+/* JOYSTICKS */
+#leftStick,#rightStick {
+  position:fixed;
+  bottom:60px;
+  width:120px;
+  height:120px;
+  background:rgba(255,255,255,0.15);
+  border-radius:50%;
+}
+#leftStick { left:40px; }
+#rightStick { right:40px; }
+
+/* BUTTONS */
+.btn {
+  position:fixed;
+  width:70px;
+  height:70px;
+  background:rgba(255,255,255,0.25);
+  border-radius:10px;
+  color:white;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  user-select:none;
+}
+
+#jumpBtn { right:160px; bottom:140px; }
+#shootBtn { right:40px; bottom:140px; }
+#breakBtn { right:40px; bottom:220px; }
+#placeBtn { right:160px; bottom:220px; }
+
+/* CRAFT */
+#craftUI {
+  position:fixed;
+  top:10px;
+  right:10px;
+  display:flex;
+  gap:10px;
+}
+#craftUI div {
+  width:50px;
+  height:50px;
+  background:rgba(255,255,255,0.2);
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  border-radius:10px;
+  color:white;
+}
+</style>
+
+</head>
+
+<body>
+
+<div id="ui"></div>
+
+<div id="leftStick"></div>
+<div id="rightStick"></div>
+
+<div id="jumpBtn" class="btn">JUMP</div>
+<div id="shootBtn" class="btn">FIRE</div>
+<div id="breakBtn" class="btn">BREAK</div>
+<div id="placeBtn" class="btn">PLACE</div>
+
+<div id="craftUI">
+  <div id="c1">⚔️</div>
+  <div id="c2">🏹</div>
+  <div id="c3">🛡️</div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+<script>
+
+// ===== SETUP =====
+let scene=new THREE.Scene();
+let camera=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,0.1,1000);
+let renderer=new THREE.WebGLRenderer();
+renderer.setSize(innerWidth,innerHeight);
+document.body.appendChild(renderer.domElement);
+
+let light=new THREE.DirectionalLight(0xffffff,1);
+light.position.set(10,20,10);
+scene.add(light);
+
+// ===== PLAYER =====
+let velocity=new THREE.Vector3();
+let canJump=false;
+let health=100;
+
+let player={
+ weapon:"none",
+ armor:0,
+ arrows:10,
+ hasShield:false
+};
+
+camera.position.set(0,5,5);
+
+// ===== WORLD =====
+let blocks=[];
+let geo=new THREE.BoxGeometry(1,1,1);
+
+// ===== BLOCK TYPES =====
+let blockTypes={
+ grass:{color:0x55ff55},
+ stone:{color:0x888888},
+ dirt:{color:0x996633}
+};
+
+function placeBlock(x,y,z,type){
+ let mat=new THREE.MeshLambertMaterial({color:blockTypes[type].color});
+ let b=new THREE.Mesh(geo,mat);
+ b.position.set(x,y,z);
+ b.userData.type=type;
+ scene.add(b);
+ blocks.push(b);
+}
+
+// ===== WORLD GEN =====
+for(let x=-15;x<15;x++){
+ for(let z=-15;z<15;z++){
+  let h=3;
+  for(let y=0;y<h;y++){
+   placeBlock(x,y,z,"grass");
+  }
+ }
+}
+
+// ===== INVENTORY =====
+let items=[];
+
+function addItem(type){
+ let i=items.find(x=>x.type===type);
+ if(i) i.count++;
+ else items.push({type,count:1});
+}
+
+// ===== INPUT =====
+let keys={};
+document.addEventListener("keydown",e=>keys[e.code]=true);
+document.addEventListener("keyup",e=>keys[e.code]=false);
+
+// ===== LOOK =====
+let yaw=0,pitch=0;
+document.body.onclick=()=>document.body.requestPointerLock();
+
+document.addEventListener("mousemove",e=>{
+ if(document.pointerLockElement){
+  yaw-=e.movementX*0.002;
+  pitch-=e.movementY*0.002;
+ }
+});
+
+// ===== JOYSTICKS =====
+let move={x:0,y:0};
+let look={x:0,y:0};
+
+function stick(id,out){
+ let el=document.getElementById(id);
+ let active=false,start={x:0,y:0};
+
+ el.ontouchstart=e=>{
+  active=true;
+  start.x=e.touches[0].clientX;
+  start.y=e.touches[0].clientY;
+ };
+
+ el.ontouchmove=e=>{
+  if(!active)return;
+  let t=e.touches[0];
+  out.x=(t.clientX-start.x)/40;
+  out.y=(t.clientY-start.y)/40;
+ };
+
+ el.ontouchend=()=>{active=false;out.x=0;out.y=0;}
+}
+
+stick("leftStick",move);
+stick("rightStick",look);
+
+// ===== CRAFT =====
+function craft(item){
+ if(item==="sword") player.weapon="sword";
+ if(item==="bow") player.weapon="bow";
+ if(item==="shield") player.hasShield=true;
+}
+
+document.getElementById("c1").ontouchstart=()=>craft("sword");
+document.getElementById("c2").ontouchstart=()=>craft("bow");
+document.getElementById("c3").ontouchstart=()=>craft("shield");
+
+// ===== SHOOT =====
+let bullets=[];
+
+function shootBullet(){
+ let b=new THREE.Mesh(
+  new THREE.SphereGeometry(0.2),
+  new THREE.MeshBasicMaterial({color:0xff0000})
+ );
+
+ b.position.copy(camera.position);
+ b.vel=new THREE.Vector3(Math.sin(yaw),0,Math.cos(yaw)).multiplyScalar(-0.6);
+
+ scene.add(b);
+ bullets.push(b);
+}
+
+// ===== DRAGON =====
+let dragon=new THREE.Mesh(
+ new THREE.BoxGeometry(4,2,6),
+ new THREE.MeshLambertMaterial({color:0x5500ff})
+);
+scene.add(dragon);
+
+let dragonAngle=0;
+let enemyHealth=200;
+
+let gameWon=false;
+
+// ===== BUTTONS =====
+document.getElementById("shootBtn").ontouchstart=shootBullet;
+
+document.getElementById("jumpBtn").ontouchstart=()=>{
+ if(canJump){velocity.y=0.2;canJump=false;}
+};
+
+document.getElementById("breakBtn").ontouchstart=()=>{
+ let hit=blocks[0];
+ if(hit){
+  addItem(hit.userData.type);
+  scene.remove(hit);
+  blocks.shift();
+ }
+};
+
+document.getElementById("placeBtn").ontouchstart=()=>{
+ placeBlock(camera.position.x+1,camera.position.y,camera.position.z,"stone");
+};
+
+// ===== UPDATE =====
+function update(){
+
+ if(gameWon) return;
+
+ velocity.y-=0.01;
+
+ let dir=new THREE.Vector3();
+
+ dir.x+=move.x;
+ dir.z+=move.y;
+
+ if(keys["KeyW"])dir.z-=1;
+ if(keys["KeyS"])dir.z+=1;
+ if(keys["KeyA"])dir.x-=1;
+ if(keys["KeyD"])dir.x+=1;
+
+ dir.normalize();
+
+ let forward=new THREE.Vector3(Math.sin(yaw),0,Math.cos(yaw));
+ let right=new THREE.Vector3(forward.z,0,-forward.x);
+
+ camera.position.add(forward.multiplyScalar(dir.z*0.1));
+ camera.position.add(right.multiplyScalar(dir.x*0.1));
+
+ camera.position.y+=velocity.y;
+
+ if(camera.position.y<2){velocity.y=0;camera.position.y=2;canJump=true;}
+
+ if(keys["Space"]) shootBullet();
+
+ yaw-=look.x*0.02;
+ pitch-=look.y*0.02;
+
+ // DRAGON MOVE
+ dragonAngle+=0.01;
+ dragon.position.x=Math.cos(dragonAngle)*15;
+ dragon.position.z=40+Math.sin(dragonAngle)*15;
+ dragon.position.y=10;
+ dragon.lookAt(camera.position);
+
+ // BULLETS
+ bullets.forEach(b=>{
+  b.position.add(b.vel);
+
+  if(b.position.distanceTo(dragon.position)<3){
+   enemyHealth-=10;
+
+   if(enemyHealth<=0){
+    scene.remove(dragon);
+    gameWon=true;
+   }
+  }
+ });
+
+ // UI
+ let inv=items.map(i=>i.type+":"+i.count).join(" | ");
+
+ document.getElementById("ui").innerText=
+ "HP:"+Math.floor(health)+
+ " | "+inv+
+ " | Weapon:"+player.weapon+
+ " | Boss:"+enemyHealth+
+ (gameWon?" 🎉 YOU WIN!":"");
+}
+
+// ===== LOOP =====
+function animate(){
+ requestAnimationFrame(animate);
+ update();
+ renderer.render(scene,camera);
+}
+animate();
+
+</script>
+
+</body>
+</html>
